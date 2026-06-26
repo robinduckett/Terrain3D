@@ -54,8 +54,10 @@ uniform float _vertex_density = 1.0; // = 1./_vertex_spacing
 uniform float _region_size = 1024.0;
 uniform float _region_texel_size = 0.0009765625; // = 1./region_size
 uniform int _region_map_size = 32;
-uniform int _region_map[1024];
-uniform vec2 _region_locations[1024];
+//INSERT: REGION_MAP_ARRAY_16
+//INSERT: REGION_MAP_ARRAY_64
+//INSERT: REGION_MAP_ARRAY_256
+//INSERT: REGION_MAP_ARRAY_1024
 uniform float _texture_normal_depth_array[32];
 uniform float _texture_ao_strength_array[32];
 uniform float _texture_roughness_mod_array[32];

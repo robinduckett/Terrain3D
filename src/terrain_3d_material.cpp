@@ -38,6 +38,9 @@ void Terrain3DMaterial::_preload_shaders() {
 	_parse_shader(
 #include "shaders/editor_functions.glsl"
 			, "editor_functions");
+	_parse_shader(
+#include "shaders/region_map.glsl"
+			, "region_map");
 
 	// Load main code
 	_shader_code["main"] = String(
@@ -132,6 +135,15 @@ String Terrain3DMaterial::_generate_shader_code() const {
 	} else {
 		excludes.push_back("TEXTURE_SAMPLERS_LINEAR");
 		excludes.push_back("NOISE_SAMPLER_LINEAR");
+	}
+	// Region map array size: keep only the block whose array length matches the selected
+	// dimension (_region_map_size is the NxN grid dimension; array length = N*N).
+	int region_array_size = int(_region_map_size) * int(_region_map_size);
+	const int region_array_options[] = { 16, 64, 256, 1024 };
+	for (int i = 0; i < 4; i++) {
+		if (region_array_options[i] != region_array_size) {
+			excludes.push_back(vformat("REGION_MAP_ARRAY_%d", region_array_options[i]));
+		}
 	}
 	if (!_auto_shader) {
 		excludes.push_back("AUTO_SHADER_UNIFORMS");
@@ -476,14 +488,36 @@ void Terrain3DMaterial::_update_maps() {
 	LOG(EXTREME, "Updating maps in shader");
 
 	Terrain3DData *data = _terrain->get_data();
-	PackedInt32Array region_map = data->get_region_map();
-	LOG(EXTREME, "region_map.size(): ", region_map.size());
-	if (region_map.size() != Terrain3DData::REGION_MAP_SIZE * Terrain3DData::REGION_MAP_SIZE) {
-		LOG(ERROR, "Expected region_map.size() of ", Terrain3DData::REGION_MAP_SIZE * Terrain3DData::REGION_MAP_SIZE);
-		return;
+	int region_dim = int(_region_map_size); // selected NxN grid dimension; array length = N*N
+	PackedInt32Array region_map;
+	if (region_dim >= Terrain3DData::REGION_MAP_SIZE) {
+		// Full size: upload the data layer's map unchanged (default / desktop).
+		region_map = data->get_region_map();
+		LOG(EXTREME, "region_map.size(): ", region_map.size());
+		if (region_map.size() != Terrain3DData::REGION_MAP_SIZE * Terrain3DData::REGION_MAP_SIZE) {
+			LOG(ERROR, "Expected region_map.size() of ", Terrain3DData::REGION_MAP_SIZE * Terrain3DData::REGION_MAP_SIZE);
+			return;
+		}
+	} else {
+		// Re-pack into a smaller NxN grid so the shader's uniform block fits constrained UBO
+		// limits (e.g. iOS Safari WebGL2 = 16 KB). Uses the same centre offset + flat index the
+		// shader uses at runtime. Region ids match _region_locations (id = location index + 1).
+		// Regions outside the NxN grid simply don't render.
+		region_map.resize(region_dim * region_dim);
+		region_map.fill(0);
+		int half = region_dim / 2;
+		TypedArray<Vector2i> locs = data->get_region_locations();
+		for (int i = 0; i < locs.size(); i++) {
+			Vector2i loc = locs[i];
+			int x = loc.x + half;
+			int y = loc.y + half;
+			if (x >= 0 && x < region_dim && y >= 0 && y < region_dim) {
+				region_map[y * region_dim + x] = i + 1;
+			}
+		}
 	}
 	RS->material_set_param(_material, "_region_map", region_map);
-	RS->material_set_param(_material, "_region_map_size", Terrain3DData::REGION_MAP_SIZE);
+	RS->material_set_param(_material, "_region_map_size", region_dim);
 	if (Terrain3D::debug_level >= EXTREME) {
 		LOG(EXTREME, "Region map");
 		for (int i = 0; i < region_map.size(); i++) {
@@ -611,6 +645,13 @@ void Terrain3DMaterial::set_texture_filtering(const TextureFiltering p_filtering
 	LOG(INFO, "Setting texture filtering: ", p_filtering);
 	_texture_filtering = p_filtering;
 	_update_shader();
+}
+
+void Terrain3DMaterial::set_region_map_size(const RegionMapSize p_size) {
+	LOG(INFO, "Setting region map size (NxN dimension): ", p_size);
+	_region_map_size = p_size;
+	_update_shader(); // the _region_map / _region_locations array length changes -> rebuild
+	_update_maps(); // re-pack the region map to N*N and update the _region_map_size uniform
 }
 
 void Terrain3DMaterial::set_auto_shader(const bool p_enabled) {
@@ -934,6 +975,11 @@ void Terrain3DMaterial::_bind_methods() {
 	BIND_ENUM_CONSTANT(LINEAR);
 	BIND_ENUM_CONSTANT(NEAREST);
 
+	BIND_ENUM_CONSTANT(SIZE_4);
+	BIND_ENUM_CONSTANT(SIZE_8);
+	BIND_ENUM_CONSTANT(SIZE_16);
+	BIND_ENUM_CONSTANT(SIZE_32);
+
 	// Private
 	ClassDB::bind_method(D_METHOD("_set_shader_parameters", "dict"), &Terrain3DMaterial::_set_shader_parameters);
 	ClassDB::bind_method(D_METHOD("_get_shader_parameters"), &Terrain3DMaterial::_get_shader_parameters);
@@ -948,6 +994,8 @@ void Terrain3DMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_world_background"), &Terrain3DMaterial::get_world_background);
 	ClassDB::bind_method(D_METHOD("set_texture_filtering", "filtering"), &Terrain3DMaterial::set_texture_filtering);
 	ClassDB::bind_method(D_METHOD("get_texture_filtering"), &Terrain3DMaterial::get_texture_filtering);
+	ClassDB::bind_method(D_METHOD("set_region_map_size", "size"), &Terrain3DMaterial::set_region_map_size);
+	ClassDB::bind_method(D_METHOD("get_region_map_size"), &Terrain3DMaterial::get_region_map_size);
 	ClassDB::bind_method(D_METHOD("set_auto_shader", "enabled"), &Terrain3DMaterial::set_auto_shader);
 	ClassDB::bind_method(D_METHOD("get_auto_shader"), &Terrain3DMaterial::get_auto_shader);
 	ClassDB::bind_method(D_METHOD("set_dual_scaling", "enabled"), &Terrain3DMaterial::set_dual_scaling);
@@ -1007,6 +1055,7 @@ void Terrain3DMaterial::_bind_methods() {
 
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "world_background", PROPERTY_HINT_ENUM, "None,Flat,Noise"), "set_world_background", "get_world_background");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "texture_filtering", PROPERTY_HINT_ENUM, "Linear,Nearest"), "set_texture_filtering", "get_texture_filtering");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "region_map_size", PROPERTY_HINT_ENUM, "16 (4x4):4,64 (8x8):8,256 (16x16):16,1024 (32x32):32"), "set_region_map_size", "get_region_map_size");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_shader"), "set_auto_shader", "get_auto_shader");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dual_scaling"), "set_dual_scaling", "get_dual_scaling");
 

@@ -29,6 +29,16 @@ public: // Constants
 		NEAREST,
 	};
 
+	// NxN region-map grid dimension. The GLSL _region_map / _region_locations arrays are
+	// declared [N*N]; smaller N shrinks the shader's uniform block to fit constrained UBO
+	// limits (iOS Safari WebGL2 = 16 KB). Value is the dimension N (array length = N*N).
+	enum RegionMapSize {
+		SIZE_4 = 4, // _region_map[16]
+		SIZE_8 = 8, // _region_map[64]
+		SIZE_16 = 16, // _region_map[256] - fits iOS/WebGL2
+		SIZE_32 = 32, // _region_map[1024] - default
+	};
+
 private:
 	Terrain3D *_terrain = nullptr;
 
@@ -43,6 +53,7 @@ private:
 	// Material Features
 	WorldBackground _world_background = FLAT;
 	TextureFiltering _texture_filtering = LINEAR;
+	RegionMapSize _region_map_size = SIZE_32;
 	bool _dual_scaling = false;
 	bool _auto_shader = false;
 
@@ -100,6 +111,8 @@ public:
 	WorldBackground get_world_background() const { return _world_background; }
 	void set_texture_filtering(const TextureFiltering p_filtering);
 	TextureFiltering get_texture_filtering() const { return _texture_filtering; }
+	void set_region_map_size(const RegionMapSize p_size);
+	RegionMapSize get_region_map_size() const { return _region_map_size; }
 	void set_auto_shader(const bool p_enabled);
 	bool get_auto_shader() const { return _auto_shader; }
 	void set_dual_scaling(const bool p_enabled);
@@ -169,5 +182,6 @@ protected:
 
 VARIANT_ENUM_CAST(Terrain3DMaterial::WorldBackground);
 VARIANT_ENUM_CAST(Terrain3DMaterial::TextureFiltering);
+VARIANT_ENUM_CAST(Terrain3DMaterial::RegionMapSize);
 
 #endif // TERRAIN3D_MATERIAL_CLASS_H
