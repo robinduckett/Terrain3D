@@ -63,6 +63,11 @@
 		<member name="dual_scaling" type="bool" setter="set_dual_scaling" getter="get_dual_scaling" default="false">
 			Enables selecting one texture ID that will have multiple scales applied based upon camera distance. Use it for something like a rock texture so up close it will be nicely detailed, and far away mountains can be covered in the same rock texture. The two blend together at a specified distance.
 		</member>
+		<member name="region_map_size" type="int" setter="set_region_map_size" getter="get_region_map_size" enum="Terrain3DMaterial.RegionMapSize" default="32">
+			The size of the region map lookup the shader uses to find regions, as an NxN grid centered on the origin (it covers region locations within +/-N/2). It sets the length of the [code]_region_map[/code] and [code]_region_locations[/code] uniform arrays to [code]N*N[/code].
+			Lower it to shrink the material's uniform block on platforms with a small [code]GL_MAX_UNIFORM_BLOCK_SIZE[/code] — notably iOS Safari WebGL2, which guarantees only 16KB. The default 32x32 ([code]1024[/code] entries, ~32KB) fails to link there, while 16x16 ([code]256[/code], ~8KB) fits. Most desktop GPUs allow 64KB+, so leave it at the maximum there.
+			Regions outside the selected grid do not render at runtime. The editor always renders the full map and tints those regions red, so you can see what would be dropped. See [enum RegionMapSize] for options.
+		</member>
 		<member name="shader_override" type="Shader" setter="set_shader_override" getter="get_shader_override">
 			If shader_override_enabled is true and this Shader is valid, the material will use this custom shader code. If this is blank when you enable the override, the system will generate a shader with the current settings. So if you have a debug view enabled, the generated shader will have all of that code. A visual shader will also work here. However we only generate a text based shader so currently a visual shader needs to be constructed with the base code before it can work.
 		</member>
@@ -149,6 +154,18 @@
 		</constant>
 		<constant name="NEAREST" value="1" enum="TextureFiltering">
 			Textures are filtered using a the nearest pixel only. It is faster than LINEAR, but the texture will look pixelated. Use this for a low-poly look, with a very low uv_scale.
+		</constant>
+		<constant name="SIZE_4" value="4" enum="RegionMapSize">
+			A 4x4 region grid; [code]_region_map[16][/code]. The smallest uniform footprint; renders regions within +/-2 of the origin.
+		</constant>
+		<constant name="SIZE_8" value="8" enum="RegionMapSize">
+			An 8x8 region grid; [code]_region_map[64][/code]. Renders regions within +/-4 of the origin.
+		</constant>
+		<constant name="SIZE_16" value="16" enum="RegionMapSize">
+			A 16x16 region grid; [code]_region_map[256][/code], ~8KB. Fits iOS Safari WebGL2's 16KB uniform block. Renders regions within +/-8 of the origin.
+		</constant>
+		<constant name="SIZE_32" value="32" enum="RegionMapSize">
+			A 32x32 region grid; [code]_region_map[1024][/code], ~32KB. The default and maximum. Renders regions within +/-16 of the origin.
 		</constant>
 	</constants>
 </class>

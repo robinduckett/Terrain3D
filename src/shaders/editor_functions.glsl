@@ -68,4 +68,17 @@ vec3 get_decal(vec3 albedo, vec2 uv) {
 	{
 		ALBEDO = get_decal(ALBEDO, uv);
 	}
+
+//INSERT: EDITOR_REGION_LIMIT
+	// The editor viewport renders the full region map, but regions that fall outside the selected
+	// region_map_size grid are tinted red, so the user can see what will not render at runtime /
+	// export. _region_map_limit is the selected NxN dimension (see Terrain3DMaterial).
+	{
+		if (region_uv.z > -1.0) {
+			ivec2 region_limit_pos = ivec2(_region_locations[int(region_uv.z)]) + (_region_map_limit / 2);
+			if (uint(region_limit_pos.x | region_limit_pos.y) >= uint(_region_map_limit)) {
+				ALBEDO = mix(ALBEDO, vec3(1.0, 0.0, 0.0), 0.5);
+			}
+		}
+	}
 )"

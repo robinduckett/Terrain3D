@@ -136,9 +136,13 @@ String Terrain3DMaterial::_generate_shader_code() const {
 		excludes.push_back("TEXTURE_SAMPLERS_LINEAR");
 		excludes.push_back("NOISE_SAMPLER_LINEAR");
 	}
-	// Region map array size: keep only the block whose array length matches the selected
-	// dimension (_region_map_size is the NxN grid dimension; array length = N*N).
-	int region_array_size = int(_region_map_size) * int(_region_map_size);
+	// Region map array size. The editor always renders the full map (so the user sees their whole
+	// terrain; regions outside the selected grid are tinted red by EDITOR_REGION_LIMIT); runtime /
+	// export uses the selected NxN grid (array length = N*N) to fit constrained UBO limits. Keep
+	// only the matching block.
+	bool is_editor = IS_EDITOR && _terrain && _terrain->get_editor();
+	int effective_dim = is_editor ? Terrain3DData::REGION_MAP_SIZE : int(_region_map_size);
+	int region_array_size = effective_dim * effective_dim;
 	const int region_array_options[] = { 16, 64, 256, 1024 };
 	for (int i = 0; i < 4; i++) {
 		if (region_array_options[i] != region_array_size) {
@@ -381,6 +385,9 @@ String Terrain3DMaterial::_inject_editor_code(const String &p_shader) const {
 	if (_show_navigation || (IS_EDITOR && _terrain && _terrain->get_editor() && _terrain->get_editor()->get_tool() == Terrain3DEditor::NAVIGATION)) {
 		insert_names.push_back("EDITOR_NAVIGATION");
 	}
+	if (IS_EDITOR && _terrain && _terrain->get_editor() && int(_region_map_size) < Terrain3DData::REGION_MAP_SIZE) {
+		insert_names.push_back("EDITOR_REGION_LIMIT");
+	}
 	if (IS_EDITOR && _terrain && _terrain->get_editor()) {
 		insert_names.push_back("EDITOR_DECAL_RENDER");
 	}
@@ -489,9 +496,15 @@ void Terrain3DMaterial::_update_maps() {
 
 	Terrain3DData *data = _terrain->get_data();
 	int region_dim = int(_region_map_size); // selected NxN grid dimension; array length = N*N
+	// The editor always renders the full map (so the user sees their whole terrain; regions outside
+	// the selected grid are tinted red by EDITOR_REGION_LIMIT). Runtime / export uses the selected
+	// (possibly smaller) grid so the shader's uniform block fits constrained UBO limits (e.g. iOS
+	// Safari WebGL2 = 16 KB).
+	bool is_editor = IS_EDITOR && _terrain && _terrain->get_editor();
+	int upload_dim = is_editor ? Terrain3DData::REGION_MAP_SIZE : region_dim;
 	PackedInt32Array region_map;
-	if (region_dim >= Terrain3DData::REGION_MAP_SIZE) {
-		// Full size: upload the data layer's map unchanged (default / desktop).
+	if (upload_dim >= Terrain3DData::REGION_MAP_SIZE) {
+		// Full size: upload the data layer's map unchanged.
 		region_map = data->get_region_map();
 		LOG(EXTREME, "region_map.size(): ", region_map.size());
 		if (region_map.size() != Terrain3DData::REGION_MAP_SIZE * Terrain3DData::REGION_MAP_SIZE) {
@@ -499,25 +512,41 @@ void Terrain3DMaterial::_update_maps() {
 			return;
 		}
 	} else {
-		// Re-pack into a smaller NxN grid so the shader's uniform block fits constrained UBO
-		// limits (e.g. iOS Safari WebGL2 = 16 KB). Uses the same centre offset + flat index the
-		// shader uses at runtime. Region ids match _region_locations (id = location index + 1).
-		// Regions outside the NxN grid simply don't render.
-		region_map.resize(region_dim * region_dim);
+		// Re-pack into the smaller NxN grid, using the same centre offset + flat index the shader
+		// uses. Region ids match _region_locations (id = location index + 1). Regions outside the
+		// grid simply don't render.
+		region_map.resize(upload_dim * upload_dim);
 		region_map.fill(0);
-		int half = region_dim / 2;
+		int half = upload_dim / 2;
 		TypedArray<Vector2i> locs = data->get_region_locations();
 		for (int i = 0; i < locs.size(); i++) {
 			Vector2i loc = locs[i];
 			int x = loc.x + half;
 			int y = loc.y + half;
-			if (x >= 0 && x < region_dim && y >= 0 && y < region_dim) {
-				region_map[y * region_dim + x] = i + 1;
+			if (x >= 0 && x < upload_dim && y >= 0 && y < upload_dim) {
+				region_map[y * upload_dim + x] = i + 1;
 			}
 		}
 	}
 	RS->material_set_param(_material, "_region_map", region_map);
-	RS->material_set_param(_material, "_region_map_size", region_dim);
+	RS->material_set_param(_material, "_region_map_size", upload_dim);
+	RS->material_set_param(_material, "_region_map_limit", region_dim);
+	// In the editor, warn about regions outside the selected grid (shown red; they will not render
+	// at runtime). Only when a smaller size is selected.
+	if (is_editor && region_dim < Terrain3DData::REGION_MAP_SIZE) {
+		int half = region_dim / 2;
+		int outside = 0;
+		TypedArray<Vector2i> locs = data->get_region_locations();
+		for (int i = 0; i < locs.size(); i++) {
+			Vector2i loc = locs[i];
+			if (loc.x < -half || loc.x >= half || loc.y < -half || loc.y >= half) {
+				outside += 1;
+			}
+		}
+		if (outside > 0) {
+			LOG(WARN, outside, " region(s) lie outside the ", region_dim, "x", region_dim, " region_map_size and are shown in red; they will not render at runtime.");
+		}
+	}
 	if (Terrain3D::debug_level >= EXTREME) {
 		LOG(EXTREME, "Region map");
 		for (int i = 0; i < region_map.size(); i++) {
